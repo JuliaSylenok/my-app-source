@@ -33,3 +33,90 @@ jobs:
           tags: |
             juliasylenok/my_app:v${{ github.run_number }}
             juliasylenok/my_app:latest
+
+      - name: Checkout Helm repository
+        uses: actions/checkout@v4
+        with:
+          repository: JuliaSylenok/argocd-my-app-helm
+          ref: main
+          token: ${{ secrets.CHART_REPO_TOKEN }}
+          path: helm-chart
+
+      - name: Update Helm Chart
+        env:
+          IMAGE_TAG: v${{ github.run_number }}
+        run: |
+          cd helm-chart
+
+          python3 - <<'PY'
+          import os
+          import re
+
+          tag = os.environ["IMAGE_TAG"]
+
+          chart_path = "charts/my-app/Chart.yaml"
+          values_path = "charts/my-app/values.yaml"
+
+          with open(chart_path, "r") as f:
+              chart = f.read()
+
+          match = re.search(r"^version:\s*(\d+)\.(\d+)\.(\d+)\s*$", chart, re.M)
+
+          if not match:
+              raise ValueError("Cannot find Chart version")
+
+          major, minor, patch = map(int, match.groups())
+          new_version = f"{major}.{minor}.{patch + 1}"
+
+          chart = re.sub(
+              r"^version:.*$",
+              f"version: {new_version}",
+              chart,
+              count=1,
+              flags=re.M
+          )
+
+          chart = re.sub(
+              r"^appVersion:.*$",
+              f'appVersion: "{tag}"',
+              chart,
+              count=1,
+              flags=re.M
+          )
+
+          with open(chart_path, "w") as f:
+              f.write(chart)
+
+          with open(values_path, "r") as f:
+              values = f.read()
+
+          values, count = re.subn(
+              r'^  tag:.*$',
+              f'  tag: "{tag}"',
+              values,
+              count=1,
+              flags=re.M
+          )
+
+          if count != 1:
+              raise ValueError("Cannot find image.tag in values.yaml")
+
+          with open(values_path, "w") as f:
+              f.write(values)
+
+          print(f"Updated image tag: {tag}")
+          print(f"Updated chart version: {new_version}")
+          PY
+
+      - name: Commit and push Helm changes
+        run: |
+          cd helm-chart
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add charts/my-app/Chart.yaml charts/my-app/values.yaml
+
+          git commit -m "Update my-app image to v${{ github.run_number }}"
+
+          git push origin main
